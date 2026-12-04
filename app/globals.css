@@ -311,6 +311,7 @@ main { flex: 1; }
 .seg button[aria-checked='true'] { background: var(--color-ink); color: var(--color-paper); }
 .seg button:active { flex-grow: 1.35; border-radius: 6px; }
 .seg button:focus-visible { outline-offset: 0; }
+.gpa-modes .seg button { white-space: normal; }
 @media (max-width: 40rem) { .seg button { min-height: 44px; } }
 
 .select-wrap { position: relative; }
@@ -444,10 +445,11 @@ main { flex: 1; }
 .meter[data-state='full'] .meter-fill { background: var(--color-accent); }
 .meter[data-state='over'] .meter-fill { background: var(--color-error); }
 
-/* Prediction inputs (GPA planner) */
-.plan-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-sm); margin-bottom: var(--space-lg); }
-.plan-inputs .control-label { font-weight: 400; color: var(--color-ink-2); font-size: var(--text-sm); }
-@media (max-width: 40rem) { .plan-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-inputs .control:last-child { grid-column: 1 / -1; } }
+/* CGPA inputs above the course sheet */
+.gpa-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-sm); margin-bottom: var(--space-lg); }
+.gpa-inputs--plan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gpa-inputs .control-label { font-weight: 400; color: var(--color-ink-2); font-size: var(--text-sm); }
+@media (max-width: 40rem) { .gpa-inputs--plan { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gpa-inputs--plan .control:last-child { grid-column: 1 / -1; } }
 
 /* -------------------------------------------------------------------------------------------------------------- */
 /* The answer sheet (result)                                                                                       */
@@ -580,7 +582,7 @@ button.scale-row:focus-visible { outline-offset: -2px; }
   .mobile-bar { display: block; }
   /* Fields scrolled into view stop above the bar, and the bar steps aside while a field is being edited. */
   html { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-  body:has(.rows :focus, .plan-inputs :focus) .mobile-bar { transform: translateY(110%); }
+  body:has(.rows :focus, .gpa-inputs :focus) .mobile-bar { transform: translateY(110%); }
   .toast .btn { min-height: 44px; }
 }
 .mobile-bar a {

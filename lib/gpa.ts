@@ -4,6 +4,7 @@ import { clean, parseInput } from './numbers';
  * GPA calculator.
  *
  * GPA = sum(credits * grade points) / sum(credits), over the courses entered. An F counts its credits at 0 points.
+ * CGPA adds the previous CGPA's grade points and credits to those from the courses entered.
  *
  * Prediction: with a current CGPA over C completed credits, a target CGPA T, and future courses worth F credits,
  * the future courses must earn at least  T * (C + F) - CGPA * C  grade points, an average of that divided by F.
@@ -38,7 +39,7 @@ export interface GpaFieldError {
 function parseCredits(raw: string, name: string): { value: number | null; error: string | null } {
   const v = parseInput(raw);
   if (v === null) return { value: null, error: name.trim() ? 'Add the credits for this course' : null };
-  if (Number.isNaN(v)) return { value: null, error: 'Enter credits as a number, like 3 or 1.5' };
+  if (!Number.isFinite(v)) return { value: null, error: 'Enter credits as a number, like 3 or 1.5' };
   if (v <= 0) return { value: null, error: 'Credits have to be more than 0' };
   return { value: v, error: null };
 }
@@ -77,6 +78,36 @@ export function computeGpa(rows: CourseInput[]): GpaResult {
   };
 }
 
+interface CgpaInput {
+  currentCgpa: string;
+  completedCredits: string;
+}
+
+function parseCgpaHistory(input: CgpaInput) {
+  const currentCgpa = parseInput(input.currentCgpa);
+  const completedCredits = parseInput(input.completedCredits);
+  const errors: Partial<Record<keyof CgpaInput, string>> = {};
+
+  if (completedCredits === null) errors.completedCredits = 'Add the credits you’ve completed (0 if none)';
+  else if (!Number.isFinite(completedCredits)) errors.completedCredits = 'Enter credits as a number, like 80';
+
+  if (currentCgpa === null) {
+    if (completedCredits !== 0) errors.currentCgpa = 'Add your current CGPA';
+  } else if (Number.isNaN(currentCgpa) || currentCgpa > MAX_POINTS) errors.currentCgpa = 'Enter a CGPA from 0 to 10';
+
+  return { currentCgpa, completedCredits, errors };
+}
+
+/** Cumulative GPA once this semester's courses are included. */
+export function computeCgpa(input: CgpaInput, semester: GpaResult) {
+  const { currentCgpa, completedCredits, errors } = parseCgpaHistory(input);
+  if (Object.keys(errors).length > 0 || completedCredits === null || semester.gpa === null) return { cgpa: null, errors };
+
+  const totalCredits = completedCredits + semester.totalCredits;
+  const cgpa = clean((currentCgpa ?? 0) * (completedCredits / totalCredits) + semester.totalPoints / totalCredits);
+  return { cgpa, errors };
+}
+
 /* ------------------------------------------------------------------------------------------------------------ */
 /* Prediction                                                                                                   */
 /* ------------------------------------------------------------------------------------------------------------ */
@@ -89,14 +120,12 @@ export interface FutureCourseInput {
   allowed: GpaGrade[];
 }
 
-export interface PredictInput {
-  currentCgpa: string;
-  completedCredits: string;
+export interface PredictInput extends CgpaInput {
   targetCgpa: string;
   courses: FutureCourseInput[];
 }
 
-export type PredictField = 'currentCgpa' | 'completedCredits' | 'targetCgpa';
+export type PredictField = keyof CgpaInput | 'targetCgpa';
 
 export interface PredictErrors {
   fields: Partial<Record<PredictField, string>>;
@@ -133,18 +162,9 @@ export type Prediction =
 const ORDER_INDEX: Record<GpaGrade, number> = { O: 0, 'A+': 1, A: 2, 'B+': 3, B: 4, P: 5, F: 6 };
 
 export function predict(input: PredictInput): Prediction {
-  const errors: PredictErrors = { fields: {}, rows: [] };
-
-  const cur = parseInput(input.currentCgpa);
-  const done = parseInput(input.completedCredits);
+  const { currentCgpa: cur, completedCredits: done, errors: fields } = parseCgpaHistory(input);
+  const errors: PredictErrors = { fields, rows: [] };
   const target = parseInput(input.targetCgpa);
-
-  if (done === null) errors.fields.completedCredits = 'Add the credits you’ve completed (0 if none)';
-  else if (Number.isNaN(done)) errors.fields.completedCredits = 'Enter credits as a number, like 80';
-
-  if (cur === null) {
-    if (done !== 0) errors.fields.currentCgpa = 'Add your current CGPA';
-  } else if (Number.isNaN(cur) || cur > MAX_POINTS) errors.fields.currentCgpa = 'Enter a CGPA from 0 to 10';
 
   if (target === null) errors.fields.targetCgpa = 'Add the CGPA you’re aiming for';
   else if (Number.isNaN(target) || target > MAX_POINTS || target <= 0) {

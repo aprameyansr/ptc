@@ -44,13 +44,14 @@ const COPY: Record<PageKey, Copy> = {
     path: TOOLS.gpa.href,
     title: `GPA calculator and CGPA planner: grades you need for a target | ${SITE_NAME}`,
     description:
-      'Calculate your semester GPA from credits and grades, then plan the easiest grade combinations that reach your target CGPA this semester.',
+      'Calculate your semester GPA and cumulative GPA from credits and grades, or find the easiest grade combinations for your target CGPA.',
     h1: 'GPA calculator',
-    lead: 'Your semester GPA, and the easiest set of grades that gets your CGPA where you want it.',
+    lead: 'Work out your semester GPA and cumulative GPA, or plan the grades you need for your target CGPA.',
     shareTitle: TOOLS.gpa.name,
     keywords: ['GPA calculator', 'CGPA calculator', 'CGPA planner', 'target CGPA', '10 point GPA'],
     features: [
       'Semester GPA from credits and grades on a 10-point scale',
+      'Cumulative GPA from previous credits and this semester’s grades',
       'Average needed this semester for a target CGPA',
       'Easiest grade plans that respect the grades each course allows',
     ],

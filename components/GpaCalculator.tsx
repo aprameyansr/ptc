@@ -14,6 +14,7 @@ import UndoToast from './UndoToast';
 import MobileBar from './MobileBar';
 import { useAnnounce } from './useAnnounce';
 import {
+  computeCgpa,
   computeGpa,
   GPA_GRADES,
   GRADE_POINTS,
@@ -28,7 +29,7 @@ import { isAlt } from '@/lib/keys';
 import { rowId, usePersisted } from '@/lib/use-persisted';
 import { focusCell, tableArrowKey } from '@/lib/table-nav';
 
-type Mode = 'semester' | 'plan';
+type Mode = 'semester' | 'cgpa' | 'plan';
 type Col = 'name' | 'credits' | 'grade' | 'allowed';
 const MAX_ROWS = 20;
 
@@ -63,7 +64,7 @@ const INITIAL: State = {
 function isState(v: unknown): v is State {
   const s = v as State;
   return (
-    !!s && s.v === 1 && (s.mode === 'semester' || s.mode === 'plan') &&
+    !!s && s.v === 1 && MODE_OPTIONS.some((o) => o.value === s.mode) &&
     [s.currentCgpa, s.completedCredits, s.targetCgpa].every((x) => typeof x === 'string') &&
     Array.isArray(s.courses) && s.courses.length <= MAX_ROWS &&
     s.courses.every(
@@ -75,6 +76,7 @@ function isState(v: unknown): v is State {
 
 const MODE_OPTIONS: { value: Mode; label: string }[] = [
   { value: 'semester', label: 'Semester GPA' },
+  { value: 'cgpa', label: 'CGPA' },
   { value: 'plan', label: 'Plan my CGPA' },
 ];
 
@@ -84,7 +86,7 @@ function gradeAtOrBelow(avg: number): GpaGrade {
   return 'F';
 }
 
-const PLAN_FIELDS: { key: PredictField; label: string; placeholder: string; inSentence: string }[] = [
+const GPA_FIELDS: { key: PredictField; label: string; placeholder: string; inSentence: string }[] = [
   { key: 'currentCgpa', label: 'Current CGPA', placeholder: 'e.g. 8.2', inSentence: 'your current CGPA' },
   { key: 'completedCredits', label: 'Credits completed', placeholder: 'e.g. 80', inSentence: 'the credits you’ve completed' },
   { key: 'targetCgpa', label: 'Target CGPA', placeholder: 'e.g. 8.5', inSentence: 'your target CGPA' },
@@ -93,6 +95,7 @@ const PLAN_FIELDS: { key: PredictField; label: string; placeholder: string; inSe
 export default function GpaCalculator() {
   const [state, setState] = usePersisted<State>('ptc:gpa:v1', INITIAL, isState);
   const { mode, courses } = state;
+  const isPlan = mode === 'plan';
   const [toast, setToast] = useState<{ message: string; snapshot: State } | null>(null);
   const focusNext = useRef<{ id: string; col: Col | 'remove' } | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -150,14 +153,16 @@ export default function GpaCalculator() {
         addRow();
       } else if (isAlt(e, 'KeyM')) {
         e.preventDefault();
-        setMode(mode === 'semester' ? 'plan' : 'semester');
+        const i = MODE_OPTIONS.findIndex((o) => o.value === mode);
+        setMode(MODE_OPTIONS[(i + 1) % MODE_OPTIONS.length].value);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [addRow, setMode, mode]);
 
-  const cols: Col[] = mode === 'semester' ? ['name', 'credits', 'grade'] : ['name', 'credits', 'allowed'];
+  const cols: Col[] = ['name', 'credits', isPlan ? 'allowed' : 'grade'];
+  const colClass = isPlan ? 'plan-cols' : 'gpa-cols';
 
   function onTableKey(e: React.KeyboardEvent<HTMLUListElement>) {
     const el = e.target as HTMLElement;
@@ -193,26 +198,29 @@ export default function GpaCalculator() {
   /* ---------------------------------------------------------------- results */
 
   const semester = useMemo(() => computeGpa(courses), [courses]);
+  const cumulative = computeCgpa(state, semester);
   const planInput = useDeferredValue(state);
   const prediction = useMemo(
     () =>
-      predict({
+      isPlan ? predict({
         currentCgpa: planInput.currentCgpa,
         completedCredits: planInput.completedCredits,
         targetCgpa: planInput.targetCgpa,
         courses: planInput.courses.map((c) => ({ id: c.id, name: c.name, credits: c.credits, allowed: c.allowed })),
-      }),
-    [planInput],
+      }) : null,
+    [isPlan, planInput],
   );
   const semesterErrors = new Map(semester.errors.map((e) => [e.rowId, e.message]));
   const planRowErrors = new Map<string, { field: string; message: string }[]>();
-  if (prediction.kind === 'incomplete') {
+  if (prediction?.kind === 'incomplete') {
     for (const e of prediction.errors.rows) planRowErrors.set(e.rowId, [...(planRowErrors.get(e.rowId) ?? []), e]);
   }
-  // Only flag a plan field once it holds something wrong; empty fields are listed in the note instead.
-  const fieldError = (k: PredictField) =>
-    prediction.kind === 'incomplete' && state[k].trim() !== '' ? prediction.errors.fields[k] : undefined;
-  const missingFields = PLAN_FIELDS.filter((f) => prediction.kind === 'incomplete' && state[f.key].trim() === '' && prediction.errors.fields[f.key]);
+  const fields = GPA_FIELDS.filter((f) => isPlan || f.key !== 'targetCgpa');
+  const fieldErrors: Partial<Record<PredictField, string>> = mode === 'cgpa'
+    ? cumulative.errors
+    : prediction?.kind === 'incomplete' ? prediction.errors.fields : {};
+  // Only flag a field once it holds something wrong; empty fields are listed in the note instead.
+  const missingFields = fields.filter((f) => state[f.key].trim() === '' && fieldErrors[f.key]);
 
   const nameOf = (id: string, fallbackIndex?: number) => {
     const i = courses.findIndex((c) => c.id === id);
@@ -243,9 +251,30 @@ export default function GpaCalculator() {
       ringMuted = true;
       note = semester.errors.length ? 'Fix the highlighted fields to see your GPA.' : 'Add each course’s credits and pick its grade.';
     }
+  } else if (mode === 'cgpa') {
+    caption = 'Cumulative GPA';
+    if (cumulative.cgpa !== null && semester.gpa !== null) {
+      figure = fixed(floorTo(cumulative.cgpa));
+      ring = gradeAtOrBelow(cumulative.cgpa);
+      figureLabel = `CGPA ${figure}`;
+      note = (
+        <>
+          Includes this semester’s <strong className="num">{floorTo(semester.totalCredits)}</strong> credits at a GPA of{' '}
+          <strong className="num">{fixed(floorTo(semester.gpa))}</strong>.
+        </>
+      );
+    } else if (missingFields.some((f) => f.key === 'completedCredits')) {
+      note = 'Enter the credits you completed before this semester. If this is your first semester, enter 0.';
+    } else if (missingFields.length) {
+      note = 'Enter your previous CGPA.';
+    } else {
+      note = semester.errors.length || Object.keys(fieldErrors).length
+        ? 'Fix the highlighted fields to see your CGPA.'
+        : 'Add each course’s credits and pick its grade.';
+    }
   } else {
     caption = 'Average needed this semester';
-    if (prediction.kind === 'plans') {
+    if (prediction?.kind === 'plans') {
       figure = fixed(Math.ceil(prediction.requiredAverage * 100 - 1e-7) / 100);
       ring = nearestGradeAtOrAbove(prediction.requiredAverage);
       figureLabel = `${figure} average needed`;
@@ -255,11 +284,11 @@ export default function GpaCalculator() {
           <strong>{ring}</strong> in every course would do it. The plans below get there with the fewest top grades.
         </>
       );
-    } else if (prediction.kind === 'secured') {
+    } else if (prediction?.kind === 'secured') {
       wordFigure = 'Secured';
       ring = '✓';
       note = <>Your target is already safe: even a fail in every course keeps you there.</>;
-    } else if (prediction.kind === 'impossible' || prediction.kind === 'constrained') {
+    } else if (prediction?.kind === 'impossible' || prediction?.kind === 'constrained') {
       wordFigure = 'Out of reach';
       ring = '';
       ringMuted = true;
@@ -293,20 +322,20 @@ export default function GpaCalculator() {
             Your courses
           </h2>
           <div className="controls">
-            <div className="control control-mode">
+            <div className="control control-mode gpa-modes">
               <span className="control-label">Calculate</span>
               <Segmented label="Calculate" options={MODE_OPTIONS} value={mode} onChange={setMode} />
             </div>
           </div>
 
-          {mode === 'plan' && (
-            <div className="plan-inputs">
-              {PLAN_FIELDS.map((f) => {
-                const err = fieldError(f.key);
+          {mode !== 'semester' && (
+            <div className={`gpa-inputs${isPlan ? ' gpa-inputs--plan' : ''}`}>
+              {fields.map((f) => {
+                const err = state[f.key].trim() ? fieldErrors[f.key] : undefined;
                 return (
                   <div className="control" key={f.key}>
                     <label className="control-label" htmlFor={f.key}>
-                      {f.label}
+                      {mode === 'cgpa' && f.key === 'currentCgpa' ? 'Previous CGPA' : f.label}
                     </label>
                     <input
                       id={f.key}
@@ -331,26 +360,26 @@ export default function GpaCalculator() {
             </div>
           )}
 
-          <div className={`sheet-head ${mode === 'semester' ? 'gpa-cols' : 'plan-cols'}`} aria-hidden="true">
+          <div className={`sheet-head ${colClass}`} aria-hidden="true">
             <span>Course</span>
             <span className="is-num">Credits</span>
-            <span>{mode === 'semester' ? 'Grade' : 'Grades you could get'}</span>
+            <span>{isPlan ? 'Grades you could get' : 'Grade'}</span>
             <span />
           </div>
           <ul className="rows" onKeyDown={onTableKey} aria-label="Courses">
             <AnimatePresence initial={false} mode="popLayout">
               {courses.map((c, i) => {
                 const name = c.name.trim() || `course ${i + 1}`;
-                const errs =
-                  mode === 'semester'
-                    ? semesterErrors.has(c.id) ? [{ field: 'credits', message: semesterErrors.get(c.id)! }] : []
-                    : planRowErrors.get(c.id) ?? [];
+                const creditError = semesterErrors.get(c.id);
+                const errs = isPlan
+                  ? planRowErrors.get(c.id) ?? []
+                  : creditError ? [{ field: 'credits', message: creditError }] : [];
                 const errFor = (f: string) => errs.find((e) => e.field === f);
                 return (
                   <motion.li
                     key={c.id}
                     layout="position"
-                    className={`row ${mode === 'semester' ? 'gpa-cols' : 'plan-cols'}`}
+                    className={`row ${colClass}`}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0, transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] } }}
                     exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.15, ease: [0.22, 1, 0.36, 1] } }}
@@ -387,7 +416,7 @@ export default function GpaCalculator() {
                         onChange={(e) => setCourse(c.id, { credits: e.target.value })}
                       />
                     </div>
-                    {mode === 'semester' ? (
+                    {!isPlan ? (
                       <div className="row-field">
                         <span className="field-label" aria-hidden="true">Grade</span>
                         <div className="select-wrap">
@@ -462,7 +491,7 @@ export default function GpaCalculator() {
               </button>
             </div>
             <p className="hint">
-              {mode === 'semester' ? 'O 10, A+ 9, A 8, B+ 7, B 6, P 5, F 0' : 'Untick grades a course can’t realistically get'}
+              {isPlan ? 'Untick grades a course can’t realistically get' : 'O 10, A+ 9, A 8, B+ 7, B 6, P 5, F 0'}
             </p>
           </div>
           {courses.length >= MAX_ROWS && <p className="hint" style={{ marginTop: 8 }}>That’s the most courses the table takes.</p>}
@@ -491,7 +520,7 @@ export default function GpaCalculator() {
             </div>
             <p className="result-note">{note}</p>
 
-            {mode === 'plan' && prediction.kind === 'plans' && (
+            {prediction?.kind === 'plans' && (
               <>
                 <ol className="plans" aria-label="Grade plans, easiest first">
                   {prediction.plans.map((p, pi) => (
@@ -523,7 +552,7 @@ export default function GpaCalculator() {
                 )}
               </>
             )}
-            {mode === 'plan' && prediction.kind === 'secured' && (
+            {prediction?.kind === 'secured' && (
               <p className="status status--in">
                 <CircleCheck size={18} trigger="none" /> The target CGPA is already locked in.
               </p>

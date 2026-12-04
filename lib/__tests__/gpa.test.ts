@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeCgpa,
   computeGpa,
   GRADE_POINTS,
   planGrades,
@@ -56,6 +57,47 @@ describe('computeGpa', () => {
 
   it('has no GPA until a course has credits', () => {
     expect(computeGpa([course('', 'O')]).gpa).toBeNull();
+  });
+});
+
+describe('computeCgpa', () => {
+  it('combines previous and semester grade points over all credits, including failed credits', () => {
+    const semester = computeGpa([course('1.5', 'O'), course('0.5', 'F')]);
+    const r = computeCgpa({ currentCgpa: '8.2', completedCredits: '20' }, semester);
+    expect(r.errors).toEqual({});
+    expect(r.cgpa).toBeCloseTo(179 / 22, 8);
+    expect(floorTo(r.cgpa!)).toBe(8.13);
+  });
+
+  it('uses the semester grade points before rounding the displayed GPA', () => {
+    const semester = computeGpa([course('1', 'O'), course('2', 'A+')]);
+    const r = computeCgpa({ currentCgpa: '8.24', completedCredits: '1' }, semester);
+    expect(floorTo(semester.gpa!)).toBe(9.33);
+    expect(r.cgpa).toBe(9.06);
+  });
+
+  it('accepts a first semester with zero previous credits and no previous CGPA', () => {
+    const semester = computeGpa([course('3', 'F')]);
+    expect(computeCgpa({ currentCgpa: '', completedCredits: '0' }, semester)).toEqual({ cgpa: 0, errors: {} });
+  });
+
+  it('requires previous CGPA when credits were completed and validates both fields', () => {
+    const semester = computeGpa([course('3', 'O')]);
+    expect(computeCgpa({ currentCgpa: '', completedCredits: '20' }, semester)).toEqual({
+      cgpa: null,
+      errors: { currentCgpa: 'Add your current CGPA' },
+    });
+    expect(computeCgpa({ currentCgpa: '11', completedCredits: '-1' }, semester)).toEqual({
+      cgpa: null,
+      errors: { currentCgpa: 'Enter a CGPA from 0 to 10', completedCredits: 'Enter credits as a number, like 80' },
+    });
+    expect(computeCgpa({ currentCgpa: '8.2', completedCredits: '' }, semester).errors.completedCredits).toBeDefined();
+  });
+
+  it('waits for semester credits and hides the result if a course has an error', () => {
+    const history = { currentCgpa: '8.2', completedCredits: '20' };
+    expect(computeCgpa(history, computeGpa([])).cgpa).toBeNull();
+    expect(computeCgpa(history, computeGpa([course('3', 'O'), course('', 'A', 'Maths')])).cgpa).toBeNull();
   });
 });
 
